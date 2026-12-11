@@ -36,7 +36,7 @@ Run 2026-12-11 on git 2.53.0.windows.1, against a local bare remote and GitHub, 
 | Offline mint fails loudly | Yes. A dead-port proxy to GitHub gives rc=128 in about 2.2 s. |
 | `--force` overwrites | Yes, on both remotes. The CAS is cooperative. |
 
-**Not verified:** a second real machine with separate credentials; a GitHub ruleset blocking force and delete on `refs/clawpm/**`; thousands of id refs; a network drop during a push. Each has a leaf in the tree. The ruleset and the second machine are human leaves.
+**Not verified:** a second real machine with separate credentials; a GitHub ruleset blocking force and delete on `refs/clawpm/**`; thousands of id refs; a network drop during a push. The ruleset (CLAWP-165-006) and the second machine (CLAWP-165-007) are human leaves, and the network-drop recognition test is in CLAWP-165-001. Ref-count scaling has no leaf: it is **deferred**, tied to the "no pruning in v1" consequence below, and a prune rule waits on a measurement nobody has made.
 
 ## Alternatives considered
 
