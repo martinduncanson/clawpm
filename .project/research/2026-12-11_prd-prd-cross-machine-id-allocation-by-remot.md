@@ -25,4 +25,4 @@ See `docs/design/ADR-2026-12-11-cross-machine-id-allocation.md`. Per-id create-o
 Remote-arbitrated leases, offline id blocks, agenticq, inbox transport, research-entry id changes, ref pruning.
 
 ## Known limits
-Force is not blocked by git. Q2 detection sees only pushed state. A drop during a push is covered by a simulated test only.
+Force is not blocked by git. Q2 detection sees only pushed state. A drop during a push is unverified: a simulated test is planned in leaf CLAWP-165-001, and no real drop has been observed.
