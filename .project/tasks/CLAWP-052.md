@@ -32,3 +32,7 @@ priority: 8
 
 ## Notes
 
+
+## Disposition (2026-12-11, CLAWP-147-004 ADR)
+
+Stays PARKED. ADR-2026-12-11-cross-machine-id-allocation chose git-ref id reservation (Q1=no offline mint, Q2=no concurrent same-task work), so no coordination service is needed. The agenticq mothball decisions (2026-09-02, 2026-10-04) are not reversed. Reopen only if Q2 is reversed.

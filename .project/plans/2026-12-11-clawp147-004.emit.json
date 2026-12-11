@@ -1,0 +1,306 @@
+{
+  "schema_version": 1,
+  "project": "clawpm",
+  "root": {
+    "title": "Cross-machine multiple-writer id allocation (ADR-2026-12-11)",
+    "predictions": {
+      "duration_min": 900,
+      "complexity": "l",
+      "confidence": 3,
+      "approach": "Per-id create-only git refs as the remote CAS reserve, opt-in per project, seeded from four sources. Grounded by direct read of tasks.py (_next_root_ordinal, _remote_main_task_stems), id_reservations.py, leases.py and by the 2026-12-11 CAS experiment on a local bare remote and GitHub. No code graph consulted.",
+      "pre_mortem": "Most likely failure: the claim works in tests but a real second machine or a GitHub ruleset behaves differently (force allowed, refs pruned, rate limits). Second: seeding misses one source for an existing project and re-mints a taken id.",
+      "filled_by": "agent"
+    }
+  },
+  "prd": {
+    "title": "PRD: cross-machine id allocation by remote ref CAS",
+    "type": "decision",
+    "tags": ["prd", "planner", "multi-machine", "clawp-147-004"],
+    "body_markdown": "## Objective\nTwo or more machines can mint task ids against one remote without ever minting the same id. Operator answers: Q1=NO offline minting (CAS reserve on the remote at mint time; offline fails loudly), Q2=NO concurrent same-task work across machines (leases stay machine-local; detect and fail loudly).\n\n## Decision\nSee `docs/design/ADR-2026-12-11-cross-machine-id-allocation.md`. Per-id create-only refs `refs/clawpm/ids/<project>/<ID>`, unique claim commits, winner confirmed by `ls-remote` sha, never `--force`, seeded from scan + ledger + remote main stems + remote id refs, opt-in via `id_authority = \"git-ref\"`.\n\n## Evidence\n`.project/notes/2026-12-11-ref-cas-experiment-results.md`: 32/32 and 12/12 duplicate-free parallel mints on a local bare remote and GitHub; force overwrites (cooperative CAS); same-commit replay returns success; offline fails with rc=128.\n\n## Out of scope\nRemote-arbitrated leases, offline id blocks, agenticq, inbox transport, research-entry id changes, ref pruning.\n\n## Known limits\nForce is not blocked by git. Q2 detection sees only pushed state. A drop during a push is unverified: a simulated test is planned in leaf CLAWP-165-001, and no real drop has been observed."
+  },
+  "leaves": [
+    {
+      "ref": "L1",
+      "parent_ref": null,
+      "leaf_key": "multimachine-ids::claim-primitive",
+      "title": "A caller can claim a task id on a remote with a create-only ref and learn whether it won",
+      "success_criteria": [
+        {
+          "criterion": "WHEN two or more clones claim ids concurrently on one bare remote THEN every id is claimed exactly once",
+          "gradeable_signal": "test: 8 workers x 4 claims against a local bare remote; assert distinct minted ids == total claims and ls-remote ref count == total claims",
+          "comparator": "eq:0 duplicates"
+        },
+        {
+          "criterion": "WHEN a second clone claims an id that already exists THEN the result is Taken and no ref changes",
+          "gradeable_signal": "test asserts return value is Taken, push rc is 1, and ls-remote sha is unchanged",
+          "comparator": "eq:Taken"
+        },
+        {
+          "criterion": "WHEN a push is rejected with rc 1 but ls-remote shows the ref does not exist (a server hook or ref policy refusal) THEN the claim raises a loud error carrying the push output, is not reported as Taken, and is not retried",
+          "gradeable_signal": "test with a remote whose pre-receive hook rejects the ref asserts a typed error, push rc 1, ls-remote empty and exactly one push attempt",
+          "comparator": "eq:raises"
+        },
+        {
+          "criterion": "WHEN the remote is unreachable THEN the claim raises a loud error and writes nothing",
+          "gradeable_signal": "test against a dead-port URL asserts a typed error with rc 128 surfaced and no ref created",
+          "comparator": "eq:raises"
+        },
+        {
+          "criterion": "WHEN the same claim commit is replayed or the client dies after a successful push THEN the retry recognises its own claim by nonce and reports Won, while a different machine's identical-looking ref reports Taken",
+          "gradeable_signal": "test with a wrapper that raises after the push succeeds; retry asserts ls-remote sha == own sha",
+          "comparator": "eq:Won"
+        },
+        {
+          "criterion": "WHEN the module runs THEN it never passes --force, +refspec or --force-with-lease on the id namespace",
+          "gradeable_signal": "test captures every git argv the module builds and asserts none contains a force flag or leading +",
+          "comparator": "eq:0 force args"
+        },
+        {
+          "criterion": "WHEN CLAWPM_TEST_GITHUB_REMOTE is set THEN the same contention test runs against it under a throwaway namespace and cleans up every ref",
+          "gradeable_signal": "test is skipped without the env var; with it, ls-remote of the namespace returns empty afterwards",
+          "comparator": "eq:0 refs left"
+        }
+      ],
+      "scope": ["src/clawpm/id_authority.py", "tests/test_id_authority.py"],
+      "out_of_scope": ["src/clawpm/tasks.py", "src/clawpm/emit_tree.py", "project settings", "any CLI command"],
+      "stop_conditions": [
+        "If a plain push cannot be made create-only on the local bare remote in CI (Windows or Linux), STOP and report with the git output.",
+        "If any code path needs --force on refs/clawpm/**, STOP and report; do not add it."
+      ],
+      "delegability": "agent",
+      "predictions": {
+        "duration_min": 150,
+        "complexity": "m",
+        "confidence": 4,
+        "approach": "Port the verified experiment (git commit-tree on the empty tree, unique message of machine id + nonce, plain push, ls-remote sha check) into one module with a typed result (Won, Taken) and a typed unreachable error. Test with two or more temp clones and a bare remote.",
+        "pre_mortem": "Tests assert on git's hint text and break across git versions; or parallel tests are slow on Windows CI. Assert rc plus ls-remote only, and keep the worker count small.",
+        "filled_by": "agent"
+      },
+      "agent_profile": "backend"
+    },
+    {
+      "ref": "L2",
+      "parent_ref": null,
+      "leaf_key": "multimachine-ids::root-mint-wiring",
+      "title": "An opted-in project mints root task ids through the remote claim, seeded from all four sources",
+      "depends_refs": ["L1"],
+      "success_criteria": [
+        {
+          "criterion": "WHEN a project sets id_authority = git-ref THEN tasks add claims the id on the remote before writing the task file, and a taken id moves to the next ordinal",
+          "gradeable_signal": "test: pre-create the remote ref for the next ordinal; add_task mints the following one and the task file exists",
+          "comparator": "eq:next+1"
+        },
+        {
+          "criterion": "WHEN an existing project opts in with realistic auto-minted ids (PREFIX-NNN and PREFIX-NNN-NNN) on disk, in the ledger, on remote main only, and as remote id refs only THEN the next id is above the maximum of all four",
+          "gradeable_signal": "parametrised test, one source holds the highest id per case, ids from the real mint shape",
+          "comparator": "eq:max+1 in 4 of 4 cases"
+        },
+        {
+          "criterion": "WHEN the remote is unreachable on an opted-in project THEN tasks add exits non-zero, writes no task file and records no ledger entry",
+          "gradeable_signal": "test with a dead-port remote asserts rc != 0, no new file under .project/tasks, ledger unchanged",
+          "comparator": "eq:0 side effects"
+        },
+        {
+          "criterion": "WHEN a project does not set id_authority THEN minting behaves exactly as before",
+          "gradeable_signal": "existing id-mint tests pass unchanged and a new test asserts no git push is attempted",
+          "comparator": "eq:0 pushes"
+        },
+        {
+          "criterion": "WHEN two projects share a prefix but have different project ids THEN claims in one never affect the other",
+          "gradeable_signal": "test mints in both against one remote and asserts disjoint ref paths and independent sequences",
+          "comparator": "eq:0 cross-project collisions"
+        }
+      ],
+      "scope": ["src/clawpm/tasks.py", "src/clawpm/models.py", "src/clawpm/id_authority.py", "tests/test_id_authority_mint.py", "CHANGELOG.md"],
+      "out_of_scope": ["subtask minting", "emit-tree", "doctor output", "ref pruning", "lease code"],
+      "stop_conditions": [
+        "If seeding from the remote id refs requires a fetch of the project repo, STOP and report; ls-remote only.",
+        "If the change alters any existing id-mint test expectation, STOP and report before editing that test."
+      ],
+      "delegability": "agent",
+      "predictions": {
+        "duration_min": 210,
+        "complexity": "l",
+        "confidence": 3,
+        "approach": "Add the id_authority setting to ProjectSettings, extend _next_root_ordinal with the fourth source, then loop claim-and-retry inside add_task under the existing portfolio prefix lock. Keep the ledger write after a successful claim.",
+        "pre_mortem": "Holding the portfolio prefix lock across a network call stalls other local mints; or a retry loop re-reads a stale ledger. Release ordering must be settled in the first test.",
+        "filled_by": "agent"
+      },
+      "agent_profile": "backend"
+    },
+    {
+      "ref": "L3",
+      "parent_ref": null,
+      "leaf_key": "multimachine-ids::subtask-and-emit-wiring",
+      "title": "Subtask ids and emit-tree trees claim their ids through the same remote reserve",
+      "depends_refs": ["L2"],
+      "success_criteria": [
+        {
+          "criterion": "WHEN an opted-in project adds a subtask THEN the full subtask id (for example CLAWP-111-006) is claimed on the remote before the file is written",
+          "gradeable_signal": "test asserts the ref refs/clawpm/ids/<project>/<subtask id> exists after tasks add --parent",
+          "comparator": "eq:1 ref"
+        },
+        {
+          "criterion": "WHEN emit-tree promotes a tree on an opted-in project THEN every minted id has a remote ref, and the dry-run predicts the same ids without pushing",
+          "gradeable_signal": "test emits a 3-leaf tree, asserts 4 refs, and a dry-run asserts 0 new refs",
+          "comparator": "eq:4 refs then 0 on dry-run"
+        },
+        {
+          "criterion": "WHEN a claim fails partway through emit-tree THEN nothing is promoted and the already-claimed ids are left as gaps",
+          "gradeable_signal": "test injects an unreachable remote after the second claim and asserts zero task files promoted",
+          "comparator": "eq:0 promoted"
+        }
+      ],
+      "scope": ["src/clawpm/tasks.py", "src/clawpm/emit_tree.py", "tests/test_id_authority_subtask_emit.py", "CHANGELOG.md"],
+      "out_of_scope": ["root mint logic from the previous slice", "doctor", "leases", "research ids"],
+      "stop_conditions": [
+        "If emit-tree's atomic promote cannot be preserved with claims done before staging, STOP and report the ordering problem."
+      ],
+      "delegability": "agent",
+      "predictions": {
+        "duration_min": 180,
+        "complexity": "m",
+        "confidence": 3,
+        "approach": "Reuse the claim loop for the subtask mint site (tasks.py around the subtask mint) and for emit-tree's id prediction and promote, keeping dry-run read-only.",
+        "pre_mortem": "emit-tree predicts ids in dry-run and mints them later, so a concurrent claim between the two changes the ids; the dry-run must be documented as a prediction only.",
+        "filled_by": "agent"
+      },
+      "agent_profile": "backend"
+    },
+    {
+      "ref": "L4",
+      "parent_ref": null,
+      "leaf_key": "multimachine-ids::second-machine-lease-guard",
+      "title": "Granting a lease fails loudly when the remote main already shows the task in progress under another machine",
+      "success_criteria": [
+        {
+          "criterion": "WHEN the fetched remote main shows the task in progress with a holder other than this machine THEN the lease grant exits non-zero with a message naming the holder",
+          "gradeable_signal": "test with a bare remote whose main holds a progress task file with another holder; assert rc != 0 and the holder is in the message",
+          "comparator": "eq:rc != 0"
+        },
+        {
+          "criterion": "WHEN the remote main shows the task open or done, or the project has no remote THEN the grant proceeds exactly as today",
+          "gradeable_signal": "existing lease tests pass unchanged and new cases assert rc == 0",
+          "comparator": "eq:rc == 0"
+        },
+        {
+          "criterion": "WHEN the remote state cannot be read THEN the guard degrades with a visible warning, never silently",
+          "gradeable_signal": "test asserts a warning string is emitted and the grant proceeds",
+          "comparator": "eq:1 warning"
+        }
+      ],
+      "scope": ["src/clawpm/leases.py", "src/clawpm/dispatch.py", "tests/test_lease_remote_guard.py", "CHANGELOG.md"],
+      "out_of_scope": ["any remote-arbitrated lease, claim ref or fencing token", "lease expiry and fallback", "id minting"],
+      "stop_conditions": [
+        "If the guard needs a network write to detect a second holder, STOP and report; Q2 says no remote arbitration.",
+        "If task files carry no holder identity today, STOP and report what field would be needed before adding one."
+      ],
+      "delegability": "agent",
+      "predictions": {
+        "duration_min": 150,
+        "complexity": "m",
+        "confidence": 2,
+        "approach": "Read the task's state from the local remote-tracking ref of main (as _remote_main_task_stems does) at lease grant, compare the recorded holder to this machine's identity. UNGROUNDED on whether a holder field exists in the task file; the first step is to check.",
+        "pre_mortem": "The task file has no holder field, so the guard has nothing to compare; that makes this leaf larger than predicted. Also: a stale remote-tracking ref gives a false all-clear, which is the documented limit.",
+        "filled_by": "agent"
+      },
+      "agent_profile": "backend"
+    },
+    {
+      "ref": "L5",
+      "parent_ref": null,
+      "leaf_key": "multimachine-ids::doctor-and-docs",
+      "title": "clawpm doctor reports id-authority health and the docs explain how to opt in",
+      "depends_refs": ["L2"],
+      "success_criteria": [
+        {
+          "criterion": "WHEN doctor runs on an opted-in project THEN it reports the remote, reachability, and the count of id refs with no task file (abandoned) and task files with no id ref (pre-opt-in or forced)",
+          "gradeable_signal": "test seeds one orphan ref and one unreferenced task file and asserts both counts in --format json output",
+          "comparator": "eq:1 and 1"
+        },
+        {
+          "criterion": "WHEN doctor runs on a project that has not opted in THEN its output is unchanged",
+          "gradeable_signal": "existing doctor tests pass unchanged",
+          "comparator": "eq:0 diffs"
+        },
+        {
+          "criterion": "WHEN a reader opens the docs THEN a page states the opt-in setting, the failure modes (offline, taken, force) and the Q2 limit",
+          "gradeable_signal": "docs file exists, is linked from the README or docs index, and contains the three sections",
+          "comparator": "eq:3 sections"
+        }
+      ],
+      "scope": ["src/clawpm/cli/admin.py", "docs/multi-machine.md", "CHANGELOG.md", "tests/test_doctor_id_authority.py"],
+      "out_of_scope": ["claim logic", "ref pruning", "settings schema changes beyond reading the existing setting"],
+      "stop_conditions": [
+        "If doctor would need to fetch the project repo to compare refs and files, STOP and report; ls-remote and local reads only."
+      ],
+      "delegability": "agent",
+      "predictions": {
+        "duration_min": 120,
+        "complexity": "s",
+        "confidence": 4,
+        "approach": "Add one doctor check that lists id refs with ls-remote and compares them with task ids on disk. Write one short docs page.",
+        "pre_mortem": "Listing thousands of refs on every doctor run is slow; limit the check to opt-in projects and document it.",
+        "filled_by": "agent"
+      },
+      "agent_profile": "backend"
+    },
+    {
+      "ref": "L6",
+      "parent_ref": null,
+      "leaf_key": "multimachine-ids::github-ruleset",
+      "title": "The operator decides whether a GitHub ruleset blocks force-push and deletion on refs/clawpm/**, and the result is recorded",
+      "depends_refs": ["L2"],
+      "kind": "decision",
+      "success_criteria": [
+        {
+          "criterion": "WHEN the operator has tried a force-push and a delete on refs/clawpm/** after enabling a ruleset THEN the outcome of both attempts is recorded in the task resolution",
+          "gradeable_signal": "task resolution names both attempts and whether each was blocked",
+          "comparator": "eq:2 outcomes recorded"
+        }
+      ],
+      "scope": ["GitHub repository ruleset settings (operator)", "docs/multi-machine.md"],
+      "out_of_scope": ["any code change", "other branches and tags"],
+      "stop_conditions": [
+        "If a ruleset also blocks the normal create-only push on refs/clawpm/**, STOP and report; the design depends on creates being allowed."
+      ],
+      "delegability": "human",
+      "predictions": {
+        "duration_min": 30,
+        "complexity": "s",
+        "confidence": 2,
+        "approach": "Operator-only: repository settings are an external, L4 surface. UNGROUNDED: whether GitHub rulesets can target custom ref namespaces is not verified.",
+        "pre_mortem": "Rulesets only match branches and tags, so the namespace cannot be protected and force-steal remains a documented limit.",
+        "filled_by": "agent"
+      }
+    },
+    {
+      "ref": "L7",
+      "parent_ref": null,
+      "leaf_key": "multimachine-ids::second-machine-field-test",
+      "title": "A real second machine with separate credentials mints against the same remote without a duplicate",
+      "depends_refs": ["L3"],
+      "success_criteria": [
+        {
+          "criterion": "WHEN two physical machines each mint 10 ids against the same GitHub remote within one session THEN the 20 ids are distinct and all task files merge without an add/add conflict",
+          "gradeable_signal": "operator pastes the two id lists and the merge result; ids distinct and merge conflict count recorded",
+          "comparator": "eq:0 duplicates, 0 conflicts"
+        }
+      ],
+      "scope": ["a second machine (operator)", ".project/notes/ field-test record"],
+      "out_of_scope": ["code changes; defects go to new tasks"],
+      "stop_conditions": [
+        "If any duplicate id appears, STOP and report with both machines' claim logs before any further mint."
+      ],
+      "delegability": "human",
+      "predictions": {
+        "duration_min": 60,
+        "complexity": "s",
+        "confidence": 3,
+        "approach": "Operator-only: needs hardware and credentials the agent cannot reach. Closes the 'second real machine' item from the experiment note's Not verified list.",
+        "pre_mortem": "The second machine has an older clawpm without the setting and silently mints the old way; check versions first.",
+        "filled_by": "agent"
+      }
+    }
+  ]
+}
