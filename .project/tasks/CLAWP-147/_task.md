@@ -9,7 +9,7 @@ children:
 created: '2026-10-13'
 id: CLAWP-147
 priority: 4
-updated: '2026-10-13'
+updated: '2026-12-11'
 ---
 # Handoff integrity: verified PR heads, landing transaction, worker write fence, cross-machine ids
 
@@ -21,3 +21,7 @@ Umbrella for the gaps behind 'shared checkouts, unverified handoffs, live loops 
 
 ## Notes
 
+
+## Decisions so far
+
+- [D1: DECISION - cross-machine task-id allocation and state (reservation ledger is per portfolio root)](CLAWP-147-004): Decided by ADR-2026-12-11-cross-machine-id-allocation (per-id create-only git refs on the remote; Q1=no offline mint, Q2=no concurrent same-task work). Implementation tree: CLAWP-165 (7 leaves). 061 absorbed for ids, 052 stays parked.

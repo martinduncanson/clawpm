@@ -23,3 +23,7 @@ INDETERMINATE-TIME consideration — do not action without a real trigger. h5i (
 
 ## Notes
 
+
+## Disposition (2026-12-11, CLAWP-147-004 ADR)
+
+Superseded for ids by ADR-2026-12-11-cross-machine-id-allocation (derived git-ref index, files stay source of truth: this task's hard rule). Inbox transport and memory checkpoints are won't-do: Q2=no removes cross-machine hand-off. Implementation: CLAWP-165. State change to rejected/superseded is left for the operator to confirm.
