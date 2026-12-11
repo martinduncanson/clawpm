@@ -1379,7 +1379,11 @@ def metareflection_nudge(
 
         rows, ledger = load_calibration_rows(portfolio_root, project_id, now=now)
         block = compute_calibration(rows, ledger, now=now)
-        return render_metareflection_nudge(block["metareflection_due"])
+        line = render_metareflection_nudge(block["metareflection_due"])
+        skipped = len(ledger.get("skipped_rows") or [])
+        if line and skipped:
+            line += f" ({skipped} rows skipped: run reflect scorecard)"
+        return line
     except Exception:
         return None
 
