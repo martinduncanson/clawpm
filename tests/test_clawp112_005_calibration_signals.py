@@ -301,6 +301,43 @@ class TestRenderNudge:
         assert line.index("wrong_weight x5") < line.index("structural x3")
 
 
+def _seed_bad_criterion_row(root, tid="BAD-1", project="test"):
+    # Unquoted-colon success_criterion parses as a one-key dict (CLAWP-164).
+    rec = {"event": "task_done", "task_id": tid, "project_id": project,
+           "predictions": {"duration_min": 100, "confidence": 3,
+                           "success_criteria": [
+                               {"On 429 response": "counter snapped to ceiling"}]},
+           "actuals": {"duration_min": 100, "active_min": 100}}
+    _append(root, tid, rec)
+
+
+class TestNudgeSkippedRowsSuffix:
+    def test_due_with_skipped_row_appends_count_suffix(self, temp_portfolio):
+        from clawpm.reflect import metareflection_nudge
+        root = temp_portfolio["root"]
+        _seed_misses(root)
+        _seed_bad_criterion_row(root)
+        line = metareflection_nudge(root, "test")
+        assert line is not None and "\n" not in line
+        assert "wrong_weight x3" in line
+        assert "1 rows skipped" in line and "reflect scorecard" in line
+
+    def test_not_due_with_skipped_row_returns_none(self, temp_portfolio):
+        from clawpm.reflect import metareflection_nudge
+        root = temp_portfolio["root"]
+        _seed_misses(root, n=1)
+        _seed_bad_criterion_row(root)
+        assert metareflection_nudge(root, "test") is None
+
+    def test_due_without_skipped_rows_has_no_suffix(self, temp_portfolio):
+        from clawpm.reflect import metareflection_nudge
+        root = temp_portfolio["root"]
+        _seed_misses(root)
+        line = metareflection_nudge(root, "test")
+        assert line is not None and "wrong_weight x3" in line
+        assert "skipped" not in line
+
+
 def _stub_judge(monkeypatch):
     from clawpm.judges import stop_condition as sc_mod
     monkeypatch.setattr(
