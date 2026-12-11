@@ -1,6 +1,6 @@
 # ADR — Cross-machine task-id allocation by remote ref CAS
 
-**Status:** Proposed 2026-12-11 (planner run, CLAWP-147-004) · **Decides for:** clawpm core (task-id mint, emit-tree, doctor) · **Implements via:** task tree emitted from `.project/plans/2026-12-11-clawp147-004.emit.json` · **Evidence:** `.project/notes/2026-12-11-ref-cas-experiment-results.md`
+**Status:** Proposed 2026-12-11 (planner run, CLAWP-147-004) · **Decides for:** clawpm core (task-id mint, emit-tree, doctor) · **Implements via:** task tree CLAWP-165 (emitted from `.project/plans/2026-12-11-clawp147-004.emit.json`; do not re-emit). Merging this ADR records the proposal; the operator has not yet reviewed the mechanism choice (per-id refs over a counter chain), and a rejection reopens CLAWP-147-004 · **Evidence:** `.project/notes/2026-12-11-ref-cas-experiment-results.md`
 
 ## Context
 
