@@ -413,6 +413,9 @@ def compute_calibration(
             "non_object": int(ledger.get("non_object", 0)),
             "unknown_events": int(ledger.get("unknown_events", 0)),
             "rejected_rows": rejected_rows,
+            # CLAWP-164: rows the loader could not parse at all, with reasons.
+            "skipped_rows": len(ledger.get("skipped_rows") or []),
+            "skipped_details": list(ledger.get("skipped_rows") or []),
         },
     }
 
@@ -428,6 +431,7 @@ def render_data_quality(block: dict[str, Any]) -> list[str]:
         ("non_object", "non-object records"),
         ("unknown_events", "unknown events"),
         ("rejected_rows", "rejected rows"),
+        ("skipped_rows", "unparseable rows"),
     ) if dq.get(k)]
     if not parts:
         return []
@@ -483,4 +487,10 @@ def render_scorecard(block: dict[str, Any]) -> list[str]:
         parts.append("metareflection due: none")
     line5 = "miss: " + "; ".join(parts)
 
-    return [line1, line2, line3, line4, line5]
+    lines = [line1, line2, line3, line4, line5]
+    # CLAWP-164: five lines on a clean corpus; one extra line per row the
+    # loader could not parse, so a skip is never silent.
+    for d in (block.get("data_quality") or {}).get("skipped_details") or []:
+        detail = (f"skipped: {d['project']}/{d['task_id']}: {d['reason']}")
+        lines.append(detail.encode("ascii", "backslashreplace").decode("ascii"))
+    return lines

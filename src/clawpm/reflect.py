@@ -1226,7 +1226,7 @@ def load_calibration_rows(
     project_id: str | None = None,
     include_decisions: bool = False,
     now: datetime | None = None,
-) -> tuple[list[dict[str, Any]], dict[str, int]]:
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Build the rows + closure ledger that ``calibration.compute_calibration`` scores.
 
     CLAWP-112-004. Same per-(file, project) keying and void semantics as
@@ -1251,9 +1251,12 @@ def load_calibration_rows(
     window. Spec 2.3 rolling closure.
     """
     rows: list[dict[str, Any]] = []
-    ledger = {"registered": 0, "resolved": 0, "voided": 0, "legacy_resolved": 0,
-              "registered_30d": 0, "resolved_30d": 0, "voided_30d": 0,
-              "malformed_lines": 0, "non_object": 0, "unknown_events": 0}
+    ledger: dict[str, Any] = {
+        "registered": 0, "resolved": 0, "voided": 0, "legacy_resolved": 0,
+        "registered_30d": 0, "resolved_30d": 0, "voided_30d": 0,
+        "malformed_lines": 0, "non_object": 0, "unknown_events": 0,
+        "skipped_rows": [],
+    }
     now = now or datetime.now(timezone.utc)
     window_start = now - timedelta(days=30)
     ref_dir = _reflections_dir_ro(portfolio_root)
@@ -1345,9 +1348,19 @@ def load_calibration_rows(
                         ledger["resolved_30d"] += 1
             else:
                 ledger["legacy_resolved"] += 1
-            rows.append(
-                _calibration_row(done, st, ref_file.stem, proj, include_decisions)
-            )
+            try:
+                rows.append(
+                    _calibration_row(done, st, ref_file.stem, proj, include_decisions)
+                )
+            except (ValueError, TypeError) as exc:
+                # CLAWP-164: one unparseable row (e.g. an unquoted-colon
+                # success_criterion) must not abort the corpus. Recorded, never
+                # silent: the scorecard lists every skipped row.
+                ledger["skipped_rows"].append({
+                    "project": proj or "",
+                    "task_id": done.get("task_id") or ref_file.stem,
+                    "reason": f"{type(exc).__name__}: {exc}",
+                })
     return rows, ledger
 
 

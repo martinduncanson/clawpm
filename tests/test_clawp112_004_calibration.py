@@ -558,6 +558,48 @@ class TestRound4Findings:
         assert len(lines) == 5
         assert "malformed" in lines[2]
 
+    @staticmethod
+    def _write_unquoted_colon_done(root, tid, project):
+        # `- On 429 response: x` in YAML parses as a one-key dict, which
+        # SuccessCriterion.from_dict rejects (CLAWP-164).
+        rec = {"event": "task_done", "task_id": tid, "project_id": project,
+               "predictions": {"duration_min": 100, "confidence": 3,
+                               "success_criteria": [
+                                   {"On 429 response": "counter snapped to ceiling"}]},
+               "actuals": {"duration_min": 100, "active_min": 100}}
+        ref = root / "reflections"
+        ref.mkdir(parents=True, exist_ok=True)
+        with (ref / f"{tid}.jsonl").open("a", encoding="utf-8", newline="\n") as fh:
+            fh.write(json.dumps(rec) + "\n")
+
+    def test_malformed_success_criterion_row_skipped_and_reported(self, tmp_path):
+        for i in range(3):
+            _done(tmp_path, f"OK-{i}", actual=100)
+        self._write_unquoted_colon_done(tmp_path, "BAD-1", "proj")
+        c = summarize_calibration(tmp_path, "proj")["calibration"]
+        assert c["brier"]["n"] == 3  # valid rows unaffected
+        dq = c["data_quality"]
+        assert dq["skipped_rows"] == 1
+        assert dq["skipped_details"][0]["project"] == "proj"
+        assert dq["skipped_details"][0]["task_id"] == "BAD-1"
+        assert "criterion" in dq["skipped_details"][0]["reason"]
+
+    def test_scorecard_survives_and_lists_skipped_rows(
+        self, temp_portfolio_with_repo
+    ):
+        root = temp_portfolio_with_repo["config"].portfolio_root
+        _done(root, "OK-1", project="test")
+        self._write_unquoted_colon_done(root, "BAD-1", "test")
+        r = CliRunner().invoke(main, ["reflect", "scorecard", "-p", "test"])
+        assert r.exit_code == 0, r.output
+        assert "1 unparseable rows" in r.output
+        assert "test/BAD-1" in r.output
+        r = CliRunner().invoke(main, ["reflect", "scorecard", "-p", "test", "--json"])
+        assert r.exit_code == 0, r.output
+        dq = json.loads(r.output)["data_quality"]
+        assert dq["skipped_rows"] == 1
+        assert dq["skipped_details"][0]["task_id"] == "BAD-1"
+
     def test_summarize_does_not_create_reflections_dir(self, tmp_path):
         assert not (tmp_path / "reflections").exists()
         summarize_calibration(tmp_path, None)
